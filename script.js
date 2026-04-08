@@ -264,14 +264,13 @@ function drawRoute(nodeIds, completedUpTo) {
 /*  SPEAK                                                              */
 /* ------------------------------------------------------------------ */
 
-function speak(text, onEnd) {
-  if (!window.speechSynthesis) { if (onEnd) onEnd(); return; }
+function speak(text) {
+  if (!window.speechSynthesis) return;
   window.speechSynthesis.cancel();
   const utt = new SpeechSynthesisUtterance(text);
   utt.lang  = "en-IN";
   utt.rate  = 0.93;
   utt.pitch = 1.0;
-  if (onEnd) utt.onend = onEnd;
   window.speechSynthesis.speak(utt);
 }
 
@@ -332,14 +331,23 @@ function computeHeading(lat1, lng1, lat2, lng2) {
 /*  VOICE FLOW                                                         */
 /* ------------------------------------------------------------------ */
 
+let voiceFlowActive = false;
+
 async function runVoiceSetup() {
+  voiceFlowActive = true;
   setVoiceFlowVisible(true);
+
   const startMatched = await askVoiceLocation("start");
-  const destMatched  = await askVoiceLocation("dest");
-  if (startMatched && destMatched) {
-    setVoicePrompt("✅ Both set. Starting navigation...");
-    speak("Starting navigation now.", async () => { await delay(400); startNavigation(); });
-  }
+  if (!startMatched) { voiceFlowActive = false; return; }
+
+  const destMatched = await askVoiceLocation("dest");
+  if (!destMatched)  { voiceFlowActive = false; return; }
+
+  setVoicePrompt("✅ Both set. Starting navigation...");
+  speak("Starting navigation now.");
+  await delay(2200);
+  voiceFlowActive = false;
+  startNavigation();
 }
 
 async function askVoiceLocation(which) {
@@ -450,8 +458,13 @@ function setVoicePrompt(msg) { const e = document.getElementById("voice-prompt")
 function setVoiceFlowVisible(show) { document.getElementById("voice-flow").style.display = show ? "block" : "none"; }
 function toggleVoiceFlow() {
   const vf = document.getElementById("voice-flow");
-  vf.style.display = vf.style.display === "block" ? "none" : "block";
-  if (vf.style.display === "block") setVoicePrompt("Press the mic and speak your location.");
+  if (vf.style.display === "block") {
+    vf.style.display = "none";
+    voiceFlowActive = false;
+  } else {
+    vf.style.display = "block";
+    setVoicePrompt("Press the mic and speak your location.");
+  }
 }
 function setGpsStatus(state, msg) {
   document.getElementById("gps-dot").className = "gps-dot " + state;
@@ -475,8 +488,10 @@ async function loadLocations() {
     const ss = document.getElementById("start-select");
     const ds = document.getElementById("dest-select");
     allLocations.forEach(l => { ss.appendChild(new Option(l.name, l.id)); ds.appendChild(new Option(l.name, l.id)); });
+    // Only auto-start when user manually changes BOTH dropdowns — not during voice flow
     [ss, ds].forEach(sel => sel.addEventListener("change", () => {
       checkStartReady();
+      if (voiceFlowActive) return;   // voice flow will call startNavigation itself
       const s = ss.value, d = ds.value;
       if (s && d && s !== d) startNavigation();
     }));
@@ -503,7 +518,9 @@ window.onload = async function() {
 async function startNavigation() {
   const start = document.getElementById("start-select").value.trim();
   const dest  = document.getElementById("dest-select").value.trim();
-  destName    = document.getElementById("dest-select").selectedOptions[0].text.trim();
+  // selectedOptions[0].text can be empty when value is set programmatically — look up from allLocations
+  const destLoc = allLocations.find(l => l.id === dest);
+  destName = destLoc ? destLoc.name : (document.getElementById("dest-select").selectedOptions[0]?.text?.trim() || dest);
   if (!start || !dest || start === dest) return;
   document.getElementById("start-btn").disabled = true;
   setGpsStatus("waiting","Starting navigation...");
@@ -746,6 +763,7 @@ function stopNavigation() {
   document.getElementById("dest-select").classList.remove("voice-set");
   document.getElementById("gps-locate-btn").innerText        = "📍 Use My Current Location";
   document.getElementById("gps-locate-btn").disabled         = false;
+  voiceFlowActive = false;
   setVoiceFlowVisible(false);
   setGpsStatus("waiting","Navigation stopped.");
   speak("Navigation stopped.");
